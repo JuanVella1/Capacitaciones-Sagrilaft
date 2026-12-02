@@ -101,7 +101,6 @@ footer{padding:22px 0 34px; font-size:.85rem; color:var(--muted); border-top:1px
 const CONFIG = {
   firma: "L&M Consultores Comerciales SAS",
   endpoint: "https://script.google.com/macros/s/AKfycbyQG8r8UMnzFckR1-D2ccw9sjFPoMou7J9OT456p9nBqp7DqfBFg-Gf5uuo5N_pIGNb8A/exec",          // URL de la aplicación web de Apps Script
-  entidades: ["Inversiones Alcabama SA", "Ámbar SAS", "Ankara SAS", "Terra 360 SAS"],
   rutas: [
     {
       id: "r1", numero: 1,
@@ -180,7 +179,7 @@ const suave = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'au
 const KEY = 'portal-capacitacion-v2';
 const estado = {};
 CONFIG.rutas.forEach(r => estado[r.id] = { acceso: false, expira: 0, token: '', videoId: '', registrado: false, completado: false, evaluado: false });
-let usuario = { nombre: '', correo: '', telefono: '', entidad: '' };
+let usuario = { nombre: '', correo: '', telefono: '' };
 try {
   const g = JSON.parse(sessionStorage.getItem(KEY) || 'null');
   if (g) { Object.assign(estado, g.estado || {}); Object.assign(usuario, g.usuario || {}); }
@@ -214,7 +213,7 @@ function paquete(accion, r, extra = {}) {
     accion, ruta: r.id, rutaNombre: r.titulo, videoId: estado[r.id].videoId, videoTitulo: r.titulo, token: estado[r.id].token,
     fecha: new Date().toISOString(),
     nombre: usuario.nombre, correo: usuario.correo, telefono: usuario.telefono,
-    entidad: usuario.entidad, firma: CONFIG.firma
+    firma: CONFIG.firma
   }, extra);
 }
 async function enviar(datos) {
@@ -341,8 +340,6 @@ async function acceder(e, r) {
 /* ---------- Página 2: registro de datos ---------- */
 function vRegistro(r) {
   const total = r.evaluacion ? 3 : 2;
-  const opciones = CONFIG.entidades.map(e =>
-    `<option value="${esc(e)}"${usuario.entidad === e ? ' selected' : ''}>${esc(e)}</option>`).join('');
   $('#vista').innerHTML = `
     <div class="pagina">
       <a class="volver" href="#inicio">Volver al inicio</a>
@@ -357,8 +354,6 @@ function vRegistro(r) {
             <label class="campo">Correo electrónico
               <input name="correo" type="email" autocomplete="email" required value="${esc(usuario.correo)}">
               <span class="ayuda">Te enviaremos el enlace del video a este correo.</span></label>
-            <label class="campo">Entidad
-              <select name="entidad" required><option value="">Selecciona tu entidad</option>${opciones}</select></label>
             ${r.pideTelefono ? `<label class="campo">Teléfono o celular
               <input name="telefono" type="tel" inputmode="tel" autocomplete="tel" required value="${esc(usuario.telefono)}"></label>` : ''}
           </div>
@@ -378,12 +373,11 @@ async function registrar(e, r) {
   const d = new FormData(e.target), err = $('#err-reg'), btn = e.target.querySelector('button');
   const v = {
     nombre: (d.get('nombre') || '').trim(), correo: (d.get('correo') || '').trim(),
-    entidad: d.get('entidad') || '', telefono: (d.get('telefono') || '').trim()
+    telefono: (d.get('telefono') || '').trim()
   };
   let msg = '';
   if (v.nombre.length < 5 || !/\s/.test(v.nombre)) msg = 'Escribe tu nombre completo.';
   else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.correo)) msg = 'Escribe un correo válido, por ejemplo nombre@empresa.com.';
-  else if (!v.entidad) msg = 'Selecciona tu entidad.';
   else if (r.pideTelefono && v.telefono.replace(/\D/g, '').length < 7) msg = 'Escribe un teléfono de al menos 7 dígitos.';
   else if (!d.get('consent')) msg = 'Debes autorizar el tratamiento de datos para continuar.';
   if (msg) { err.textContent = msg; err.hidden = false; return; }
