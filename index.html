@@ -176,9 +176,9 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 const suave = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 
 /* ---------- Estado (se conserva mientras la pestaña esté abierta) ---------- */
-const KEY = 'portal-capacitacion-v2';
+const KEY = 'portal-capacitacion-v3';
 const estado = {};
-CONFIG.rutas.forEach(r => estado[r.id] = { acceso: false, expira: 0, token: '', videoId: '', registrado: false, completado: false, evaluado: false });
+CONFIG.rutas.forEach(r => estado[r.id] = { acceso: false, expira: 0, token: '', videoId: '', registrado: false, completado: false, evaluado: false, enviado: false, bot: false });
 let usuario = { nombre: '', correo: '', telefono: '' };
 try {
   const g = JSON.parse(sessionStorage.getItem(KEY) || 'null');
@@ -187,15 +187,15 @@ try {
 function guardar() { try { sessionStorage.setItem(KEY, JSON.stringify({ estado, usuario })); } catch (e) {} }
 
 let player = null;
-const terminada = r => estado[r.id].completado && (!r.evaluacion || estado[r.id].evaluado);
-const orden = { acceso: 0, registro: 1, video: 2, evaluacion: 3, fin: 4 };
+const terminada = r => estado[r.id].registrado && (!r.evaluacion || estado[r.id].evaluado);
+const orden = { acceso: 0, video: 1, registro: 2, evaluacion: 3, fin: 4 };
 const conAcceso = s => s.acceso && Date.now() < s.expira;
 
 function siguientePaso(r) {
   const s = estado[r.id];
   if (!conAcceso(s)) return 'acceso-' + r.id;
-  if (!s.registrado) return 'registro-' + r.id;
   if (!s.completado) return 'video-' + r.id;
+  if (!s.registrado) return 'registro-' + r.id;
   if (r.evaluacion && !s.evaluado) return 'evaluacion-' + r.id;
   return 'fin-' + r.id;
 }
@@ -277,7 +277,7 @@ function vInicio() {
   $('#vista').innerHTML = `
     <section class="hero">
       <h1>Portal de capacitaciones</h1>
-      <p class="lead">Elige la ruta que te corresponde. Cada ruta tiene su propia contraseña, que te entrega ${esc(CONFIG.firma)}. Después te pediremos tus datos, verás el video y, si aplica, responderás unas preguntas.</p>
+      <p class="lead">Elige la ruta que te corresponde. Cada ruta tiene su propia contraseña, que te entrega ${esc(CONFIG.firma)}. Después verás el video, te pediremos tus datos y, si aplica, responderás unas preguntas.</p>
     </section>
     <nav class="rutas" aria-label="Rutas de capacitación">
       ${CONFIG.rutas.map(r => `
@@ -287,7 +287,7 @@ function vInicio() {
           <span class="ruta-d">${esc(r.duracion)}</span>
           <span class="ruta-p">Dirigida a: ${esc(r.publico)}</span>
           <span class="ruta-d">Acceso con contraseña</span>
-          <span class="ruta-go">${terminada(r) ? 'Ver resumen' : estado[r.id].registrado ? 'Continuar' : 'Comenzar'}</span>
+          <span class="ruta-go">${terminada(r) ? 'Ver resumen' : (estado[r.id].completado || estado[r.id].registrado) ? 'Continuar' : 'Comenzar'}</span>
         </button>`).join('')}
     </nav>`;
   document.querySelectorAll('.ruta').forEach(b => {
@@ -337,7 +337,7 @@ async function acceder(e, r) {
   err.hidden = false;
 }
 
-/* ---------- Página 2: registro de datos ---------- */
+/* ---------- Página 3: registro de datos (después del video) ---------- */
 function vRegistro(r) {
   const total = r.evaluacion ? 3 : 2;
   $('#vista').innerHTML = `
@@ -345,8 +345,8 @@ function vRegistro(r) {
       <a class="volver" href="#inicio">Volver al inicio</a>
       <h1>${esc(r.titulo)}</h1>
       <div class="panel">
-        <p class="paso">Paso 1 de ${total}: tus datos</p>
-        <p class="sub">Registramos tu participación para dejar constancia de la capacitación.</p>
+        <p class="paso">Paso 2 de ${total}: tus datos</p>
+        <p class="sub">Ya viste el video. ${r.evaluacion ? 'Escribe tus datos y continúa con las preguntas. Tus datos quedarán registrados cuando envíes tus respuestas.' : 'Registra tus datos para dejar constancia de tu participación.'}</p>
         <form id="f-reg" novalidate>
           <div class="grid">
             <label class="campo">Nombre completo
@@ -361,7 +361,7 @@ function vRegistro(r) {
           <label class="check"><input type="checkbox" name="consent" required>
             <span>Autorizo el tratamiento de mis datos personales para registrar mi participación en esta capacitación.</span></label>
           <p class="error" id="err-reg" role="alert" hidden></p>
-          <button class="btn" type="submit">Registrarme y ver el video</button>
+          <button class="btn" type="submit">${r.evaluacion ? 'Continuar a las preguntas' : 'Registrarme y finalizar'}</button>
         </form>
       </div>
     </div>`;
@@ -383,31 +383,48 @@ async function registrar(e, r) {
   if (msg) { err.textContent = msg; err.hidden = false; return; }
   err.hidden = true;
 
-  btn.disabled = true; btn.textContent = 'Guardando en el sistema…';
   usuario = v;
-  const ok = d.get('sitio_web') ? true : await enviar(paquete('registro', r));
-  if (!ok) {
-    btn.disabled = false; btn.textContent = 'Registrarme y ver el video';
+  const s = estado[r.id];
+  s.bot = !!d.get('sitio_web');
+  if (r.evaluacion) {                 // los datos solo se envían cuando la persona responde las preguntas
+    s.registrado = true;
+    guardar();
+    ir(siguientePaso(r));
+    return;
+  }
+  btn.disabled = true; btn.textContent = 'Guardando en el sistema…';
+  if (!(await enviarRegistro(r))) {
+    btn.disabled = false; btn.textContent = 'Registrarme y finalizar';
     err.textContent = 'No pudimos guardar tus datos. Revisa tu conexión e inténtalo de nuevo.'; err.hidden = false;
     return;
   }
-  estado[r.id].registrado = true;
+  s.registrado = true;
   guardar();
-  ir('video-' + r.id);
+  ir(siguientePaso(r));
 }
 
-/* ---------- Página 3: video ---------- */
+// Envía el registro y la constancia del video (una sola vez por ruta).
+async function enviarRegistro(r) {
+  const s = estado[r.id];
+  if (s.enviado || s.bot) return true;
+  if (!(await enviar(paquete('registro', r)))) return false;
+  await enviar(paquete('completo', r));
+  s.enviado = true; guardar();
+  return true;
+}
+
+/* ---------- Página 2: video ---------- */
 function vVideo(r) {
   const s = estado[r.id], total = r.evaluacion ? 3 : 2;
-  const sig = r.evaluacion && !s.evaluado ? 'Siguiente: responder las preguntas' : 'Siguiente: finalizar';
+  const sig = 'Siguiente: registrar mis datos';
   $('#vista').innerHTML = `
     <div class="pagina">
       <a class="volver" href="#inicio">Volver al inicio</a>
       <h1>${esc(r.titulo)}</h1>
       <div class="panel">
-        <p class="paso">Paso 2 de ${total}: mira el video completo</p>
+        <p class="paso">Paso 1 de ${total}: mira el video completo</p>
         <div class="video"><div id="player"></div></div>
-        <p class="estado" id="estado-video">${s.completado ? 'Video completado. Quedó registrado.' : 'El botón “Siguiente” se activa cuando el video termine.'}</p>
+        <p class="estado" id="estado-video">${s.completado ? 'Video completado. Ya puedes continuar.' : 'El botón “Siguiente” se activa cuando el video termine.'}</p>
         <button class="btn" type="button" id="b-sig"${s.completado ? '' : ' disabled'}>${sig}</button>
       </div>
     </div>`;
@@ -451,11 +468,10 @@ function montarVideo(r) {
 function completar(r) {
   const s = estado[r.id];
   if (!s.completado) {
-    s.completado = true; guardar();
-    enviar(paquete('completo', r));               // queda registrado qué video vio la persona
+    s.completado = true; guardar();               // el registro del video se envía junto con los datos de la persona
   }
   const b = $('#b-sig'); if (b) b.disabled = false;
-  const e = $('#estado-video'); if (e) e.textContent = 'Video completado. Quedó registrado.';
+  const e = $('#estado-video'); if (e) e.textContent = 'Video completado. Ya puedes continuar.';
 }
 
 /* ---------- Página 4: preguntas (solo rutas que las tengan) ---------- */
@@ -492,7 +508,7 @@ async function evaluar(e, r) {
   if (faltan) { err.textContent = 'Responde todas las preguntas antes de enviar.'; err.hidden = false; return; }
   err.hidden = true;
   btn.disabled = true; btn.textContent = 'Guardando en el sistema…';
-  const ok = await enviar(paquete('evaluacion', r, { respuestas }));
+  const ok = (await enviarRegistro(r)) && (estado[r.id].bot || await enviar(paquete('evaluacion', r, { respuestas })));
   if (!ok) {
     btn.disabled = false; btn.textContent = 'Enviar mis respuestas';
     err.textContent = 'No pudimos guardar tus respuestas. Revisa tu conexión e inténtalo de nuevo.'; err.hidden = false;
